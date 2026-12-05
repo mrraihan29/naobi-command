@@ -469,13 +469,9 @@ impl Launcher {
             return false;
         }
         let at = self.selected_hit().map(|h| h.id().clone());
-        let filter = crate::providers::files::parse_file_filter(&self.query);
+        // The file search policy has already narrowed the rows to the query's `/ext` filter.
         self.files = items
             .into_iter()
-            .filter(|item| {
-                let path = item.id.0.strip_prefix("file:").unwrap_or(&item.subtitle);
-                crate::providers::files::path_matches_extensions(path, &filter.extensions)
-            })
             .take(MAX_FILE_ROWS)
             .map(|item| Hit {
                 src: Source::Root(source),

@@ -11,7 +11,7 @@ use naobi_launcher::calc_history::{CalcHistory, KEEP};
 use naobi_launcher::frecency::Frecency;
 use naobi_launcher::providers::calc::{
     refresh_rates, should_auto_refresh, CalcConfig, CalcHistoryCommands, CalcHistoryView,
-    CalcSource, FxFeed, FxRefreshCommands, ECB_URL, FRANKFURTER_URL, HISTORY_CMD_ID,
+    CalcSource, FxFeed, FxRefreshCommands, FxScheduler, ECB_URL, FRANKFURTER_URL, HISTORY_CMD_ID,
     REFRESH_CMD_ID, ROW_PREFIX, VIEW_ID,
 };
 use naobi_launcher::{Clock, Launcher};
@@ -540,4 +540,88 @@ fn fx_cache_freshness_respects_24h_ttl_and_auto_refresh_flag() {
     assert!(should_auto_refresh(Some(&fx_path), true, None, now));
 
     let _ = std::fs::remove_file(&fx_path);
+}
+
+mod fx_scheduler {
+    use super::*;
+    use std::time::{Duration, SystemTime};
+
+    const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+    fn missing() -> PathBuf {
+        std::env::temp_dir().join(format!("naobi-fxs-missing-{}.json", std::process::id()))
+    }
+
+    #[test]
+    fn at_most_one_auto_refresh_per_24h_even_when_stale() {
+        let path = missing();
+        let now = SystemTime::now();
+        let mut s = FxScheduler::new();
+        assert!(s.try_auto(Some(&path), now));
+        s.finish();
+        assert!(!s.try_auto(Some(&path), now + Duration::from_secs(60)));
+        assert!(!s.try_auto(Some(&path), now + DAY - Duration::from_secs(1)));
+        assert!(s.try_auto(Some(&path), now + DAY));
+    }
+
+    #[test]
+    fn in_flight_refuses_auto_and_manual_and_finish_clears() {
+        let path = missing();
+        let now = SystemTime::now();
+        let mut s = FxScheduler::new();
+        assert!(s.try_manual());
+        assert!(!s.try_manual());
+        assert!(!s.try_auto(Some(&path), now));
+        s.finish();
+        assert!(s.try_auto(Some(&path), now));
+        assert!(!s.try_manual());
+        s.finish();
+        assert!(s.try_manual());
+    }
+
+    #[test]
+    fn manual_refresh_does_not_consume_the_auto_slot() {
+        let path = missing();
+        let now = SystemTime::now();
+        let mut s = FxScheduler::new();
+        assert!(s.try_manual());
+        s.finish();
+        assert!(s.try_auto(Some(&path), now));
+    }
+
+    #[test]
+    fn failed_auto_fetch_still_counts_as_attempt() {
+        let path = missing();
+        let now = SystemTime::now();
+        let mut s = FxScheduler::new();
+        assert!(s.try_auto(Some(&path), now));
+        s.finish(); // fetch failed; the slot stays consumed
+        assert!(!s.try_auto(Some(&path), now + Duration::from_secs(3600)));
+    }
+
+    #[test]
+    fn future_mtime_is_fresh() {
+        let path =
+            std::env::temp_dir().join(format!("naobi-fxs-future-{}.json", std::process::id()));
+        std::fs::write(
+            &path,
+            r#"{"base":"EUR","date":"2026-11-20","rates":{"USD":1.05,"IDR":19065.9}}"#,
+        )
+        .unwrap();
+        let past = SystemTime::now() - Duration::from_secs(3 * 24 * 60 * 60);
+        let mut s = FxScheduler::new();
+        assert!(!s.try_auto(Some(&path), past));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn disabled_auto_refresh_never_fetches_automatically() {
+        let path = missing();
+        let now = SystemTime::now();
+        let mut s = FxScheduler::new();
+        s.set_auto_refresh(false);
+        assert!(!s.try_auto(Some(&path), now));
+        assert!(!s.try_auto(Some(&path), now + DAY * 30));
+        assert!(s.try_manual());
+    }
 }

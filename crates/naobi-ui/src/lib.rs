@@ -324,7 +324,10 @@ fn update_lines(ui: &AppWindow, items: Vec<Line>) {
     for (i, item) in items.into_iter().enumerate() {
         if i == model.row_count() {
             model.push(item);
-        } else if model.row_data(i).as_ref() != Some(&item) {
+        } else if !model
+            .row_data(i)
+            .is_some_and(|row| model::same_line(&row, &item))
+        {
             model.set_row_data(i, item);
         }
     }

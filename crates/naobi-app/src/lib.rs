@@ -166,9 +166,11 @@ impl Host for AppHost {
         {
             report("files_shown");
         }
+        // The kept snapshot is cloned before the lock; the built screen itself is moved into the post.
+        let kept = screen.clone();
         let mut s = state();
-        s.screen = Some(screen);
-        post_view(&self.ui, &s);
+        s.screen = Some(kept);
+        post_screen(&self.ui, &s, screen);
     }
 }
 
@@ -354,10 +356,15 @@ fn on_event(ev: UiEvent) {
 /// Posts the engine's snapshot with the Launcher's look and banner. Every post carries both, so the
 /// banner shows on the next show.
 fn post_view(ui: &UiHandle, s: &State) {
-    let mut screen = s
+    let screen = s
         .screen
         .clone()
         .unwrap_or_else(|| Screen::from(ViewModel::default()));
+    post_screen(ui, s, screen);
+}
+
+/// Dresses `screen` with the look, text scale, theme and banner from `s`, and posts it.
+fn post_screen(ui: &UiHandle, s: &State, mut screen: Screen) {
     screen.reduced_motion = s.look.reduced_motion;
     // `ui.text_scale` from the settings (1.0, 1.125 or 1.25).
     screen.text_scale = s.settings.as_ref().map_or(1.0, |set| set.ui.text_scale);

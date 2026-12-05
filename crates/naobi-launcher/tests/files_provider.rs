@@ -716,10 +716,8 @@ fn t28_ext_and_kind_filters_narrow_file_index_and_hide_non_files() {
     assert!(l.file_results(
         gen,
         source,
-        rows(&[
-            pdf.to_string_lossy().into_owned(),
-            photo.to_string_lossy().into_owned(),
-        ]),
+        // The file search policy hands the Launcher rows already narrowed to `/pdf`.
+        rows(&idx.search("/pdf budget", LIMIT).unwrap_or_default()),
     ));
     let s = l.screen();
     assert!(

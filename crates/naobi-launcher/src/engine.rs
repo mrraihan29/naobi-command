@@ -473,14 +473,7 @@ impl Launcher {
         self.files = items
             .into_iter()
             .take(MAX_FILE_ROWS)
-            .map(|item| Hit {
-                src: Source::Root(source),
-                item,
-                exact: false,
-                total: 0.0,
-                opens: 0.0,
-                matched: Vec::new(),
-            })
+            .map(|item| Hit::unranked(Source::Root(source), item))
             .collect();
         let raw_highlight = match crate::providers::files::classify_query(&self.query) {
             Some(
@@ -740,14 +733,7 @@ impl Launcher {
                         .items(&q)
                         .iter()
                         .take(MAX_ROWS)
-                        .map(|item| Hit {
-                            src: Source::View(idx),
-                            item: item.clone(),
-                            exact: false,
-                            total: 0.0,
-                            opens: 0.0,
-                            matched: Vec::new(),
-                        })
+                        .map(|item| Hit::unranked(Source::View(idx), item.clone()))
                         .collect()
                 })
                 .unwrap_or_default();
@@ -784,14 +770,7 @@ impl Launcher {
                 .items(&q)
                 .iter()
                 .take(MAX_ROWS)
-                .map(|item| Hit {
-                    src: Source::Root(i),
-                    item: item.clone(),
-                    exact: false,
-                    total: 0.0,
-                    opens: 0.0,
-                    matched: Vec::new(),
-                })
+                .map(|item| Hit::unranked(Source::Root(i), item.clone()))
                 .collect();
             self.files.clear();
             self.selected = 0;
@@ -828,14 +807,7 @@ impl Launcher {
         if let Mode::Pushed(i) | Mode::Hotkey(i) = self.mode {
             if !self.views[i].ranked() {
                 self.rows = pool
-                    .map(|(src, item)| Hit {
-                        src,
-                        item: item.clone(),
-                        exact: false,
-                        total: 0.0,
-                        opens: 0.0,
-                        matched: Vec::new(),
-                    })
+                    .map(|(src, item)| Hit::unranked(src, item.clone()))
                     .take(MAX_ROWS)
                     .collect();
                 self.files.clear();
@@ -876,14 +848,8 @@ impl Launcher {
             && matches!(self.scope, SearchScope::All | SearchScope::Commands)
         {
             self.fallback = self.sources.iter().enumerate().find_map(|(i, s)| {
-                s.fallback(&q).map(|item| Hit {
-                    src: Source::Root(i),
-                    item,
-                    exact: false,
-                    total: 0.0,
-                    opens: 0.0,
-                    matched: Vec::new(),
-                })
+                s.fallback(&q)
+                    .map(|item| Hit::unranked(Source::Root(i), item))
             });
         }
         self.files.clear();
@@ -1375,14 +1341,7 @@ impl Launcher {
             .items(&Query::default())
             .first()
             .cloned()?;
-        Some(Hit {
-            src: Source::View(view_idx),
-            item,
-            exact: false,
-            total: 0.0,
-            opens: 0.0,
-            matched: Vec::new(),
-        })
+        Some(Hit::unranked(Source::View(view_idx), item))
     }
 
     fn open_active_editor(&mut self) {

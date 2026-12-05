@@ -543,13 +543,8 @@ fn on_settings_changed(path: &Path) {
         naobi_win32::platform::reload_hotkeys(next.clone());
     }
     // Quicklinks are read live, so an edited alias works at once; an open Launcher ranks again.
-    modules::aot::set_config(&next);
-    modules::clipboard_capture::set_config(&next);
-    modules::builtin::set_quicklinks(next.quicklinks);
-    modules::builtin::set_calc_rem_base_px(next.calculator.rem_base_px);
-    modules::builtin::set_currency_config(&next.currency);
+    modules::apply_settings(&next);
     modules::builtin::set_theme_schedule(next.theme.schedule.clone());
-    modules::files::set_config(&next.files);
     if next.currency.auto_refresh && !last.currency.auto_refresh {
         modules::builtin::maybe_auto_refresh_fx();
     }
@@ -607,7 +602,6 @@ fn route(ev: AppEvent) {
         ev @ (AppEvent::ClipboardChanged(_)
         | AppEvent::Resume
         | AppEvent::DisplayChanged
-        | AppEvent::SettingsChanged
         | AppEvent::Timer(_)) => to_modules(move |c, h| {
             c.on_app_event(&ev, h);
         }),
@@ -714,10 +708,6 @@ pub fn run() -> anyhow::Result<()> {
         ));
     }
     sync_autostart(settings.general.autostart);
-    modules::builtin::set_quicklinks(settings.quicklinks.clone());
-    modules::builtin::set_calc_rem_base_px(settings.calculator.rem_base_px);
-    modules::builtin::set_currency_config(&settings.currency);
-    modules::aot::set_config(&settings);
     modules::files::start_indexer(&settings.files);
     {
         let mut s = state();
@@ -727,6 +717,9 @@ pub fn run() -> anyhow::Result<()> {
     // P1 first: hotkeys registered and tray icon shown before any UI work.
     platform::start_with(&settings, route, || std::process::exit(0))?;
     report("tray_ready");
+    // Nothing reads these configs before the window is ready (`on_ready` is after tray-ready), and the
+    // indexer sets the files config itself, so one call here covers startup.
+    modules::apply_settings(&settings);
     modules::builtin::start_fx_scheduler();
     modules::builtin::set_theme_schedule(settings.theme.schedule.clone());
     let mut jobs = Vec::new();

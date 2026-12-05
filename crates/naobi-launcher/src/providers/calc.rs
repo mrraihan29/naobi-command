@@ -82,6 +82,10 @@ impl CalcConfig {
         lock(&self.0).rem_base_px
     }
 
+    pub fn default_currency(&self) -> String {
+        lock(&self.0).default_currency.clone()
+    }
+
     pub fn set_currency(&self, default_currency: &str, number_format: &str) {
         let mut s = lock(&self.0);
         let code = default_currency.trim().to_ascii_uppercase();

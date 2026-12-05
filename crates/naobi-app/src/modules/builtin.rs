@@ -362,21 +362,25 @@ impl SystemOps for AppOps {
             SystemCommand::EmptyRecycleBin => done(system_commands::empty_recycle_bin()),
             SystemCommand::ToggleDarkMode => done(system_commands::toggle_dark_mode()),
             SystemCommand::ToggleMute => done(system_commands::toggle_mute()),
-            SystemCommand::Volume0 => done(system_commands::set_volume(0)),
-            SystemCommand::Volume25 => done(system_commands::set_volume(25)),
-            SystemCommand::Volume50 => done(system_commands::set_volume(50)),
-            SystemCommand::Volume75 => done(system_commands::set_volume(75)),
-            SystemCommand::Volume100 => done(system_commands::set_volume(100)),
+            SystemCommand::Volume0
+            | SystemCommand::Volume25
+            | SystemCommand::Volume50
+            | SystemCommand::Volume75
+            | SystemCommand::Volume100 => command
+                .volume_level()
+                .map_or(Ok(None), |level| done(system_commands::set_volume(level))),
             SystemCommand::CopyLocalIp => match system_commands::local_ip() {
                 Ok(Some(ip)) => Ok(Some(ip)),
                 Ok(None) => Err("No active local IP address found.".to_owned()),
                 Err(e) => Err(windows_failed(command, &e)),
             },
-            SystemCommand::OpenWindowsSettings => open_settings("ms-settings:"),
-            SystemCommand::OpenNightLightSettings => open_settings("ms-settings:nightlight"),
-            SystemCommand::OpenSoundSettings => open_settings("ms-settings:sound"),
-            SystemCommand::OpenWifiSettings => open_settings("ms-settings:network-wifi"),
-            SystemCommand::OpenBluetoothSettings => open_settings("ms-settings:bluetooth"),
+            SystemCommand::OpenWindowsSettings
+            | SystemCommand::OpenNightLightSettings
+            | SystemCommand::OpenSoundSettings
+            | SystemCommand::OpenWifiSettings
+            | SystemCommand::OpenBluetoothSettings => {
+                command.settings_uri().map_or(Ok(None), open_settings)
+            }
             SystemCommand::OpenSettingsFile => platform::open_settings()
                 .then_some(None)
                 .ok_or_else(|| "Windows could not open the settings file.".to_owned()),

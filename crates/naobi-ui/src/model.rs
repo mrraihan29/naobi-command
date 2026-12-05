@@ -3,7 +3,7 @@
 use crate::generated::{ActionLine, FactLine, Line, SwatchLine, TitleRun};
 use naobi_core::tokens::Rgba;
 use naobi_core::ui::{ActionPanelView, PreviewView, RowView, Screen};
-use slint::{Color, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
+use slint::{Color, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
 
 /// The Launcher's height at 100% text scale, logical px (750 x 475, DESIGN_SYSTEM.md).
 pub const BASE_HEIGHT: f32 = 475.0;
@@ -146,6 +146,26 @@ fn title_runs(title: &str, matched: &[u32]) -> Vec<(String, bool)> {
         }
     }
     runs
+}
+
+/// Whether two lines show the same thing. The run model and icon image are rebuilt on every post
+/// and compare by identity, so compare them by content and the rest field by field.
+pub fn same_line(a: &Line, b: &Line) -> bool {
+    let runs = |l: &Line| {
+        l.runs
+            .iter()
+            .map(|r| (r.text, r.strong))
+            .collect::<Vec<_>>()
+    };
+    let pixels = |l: &Line| {
+        l.icon
+            .to_rgba8_premultiplied()
+            .map(|p| p.as_bytes().to_vec())
+    };
+    let mut rest = a.clone();
+    rest.runs = b.runs.clone();
+    rest.icon = b.icon.clone();
+    rest == *b && runs(a) == runs(b) && pixels(a) == pixels(b)
 }
 
 fn runs_model(runs: Vec<(String, bool)>) -> ModelRc<TitleRun> {
@@ -334,6 +354,43 @@ mod tests {
 
     fn close(a: f32, b: f32) -> bool {
         (a - b).abs() < 1e-3
+    }
+
+    /// Rows `update_lines` would rewrite: those whose Line differs from the one on screen.
+    fn changed_rows(before: &[Line], after: &[Line]) -> Vec<usize> {
+        (0..after.len())
+            .filter(|&i| !before.get(i).is_some_and(|b| same_line(b, &after[i])))
+            .collect()
+    }
+
+    #[test]
+    fn posting_an_unchanged_screen_updates_no_row_and_one_change_updates_one() {
+        let icon = std::sync::Arc::new(naobi_core::ui::Icon {
+            w: 2,
+            h: 2,
+            rgba: vec![9; 16],
+        });
+        let make = |third: &str| {
+            let rows = ["alpha", "beta", third]
+                .iter()
+                .map(|t| RowView {
+                    icon: Some(icon.clone()),
+                    matched: vec![0, 1],
+                    ..row(t)
+                })
+                .collect();
+            screen(
+                vec![Section {
+                    header: Some("Apps".into()),
+                    rows,
+                }],
+                1,
+            )
+        };
+        let first = lines(&make("gamma")).items;
+        assert!(changed_rows(&first, &lines(&make("gamma")).items).is_empty());
+        // Header at line 0; the changed third row is line 3.
+        assert_eq!(changed_rows(&first, &lines(&make("delta")).items), [3]);
     }
 
     #[test]

@@ -6,6 +6,7 @@ pub mod calc_history;
 pub mod engine;
 pub mod esc;
 pub mod file_index;
+pub mod file_search;
 pub mod frecency;
 pub mod icons;
 pub mod ports;

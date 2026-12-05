@@ -77,12 +77,18 @@ pub fn run(
         "{}",
         json!({ "working_set_bytes": m.working_set, "private_bytes": m.private_bytes, "cpu_percent": cpu })
     );
+    record(out, private_bytes_entry(m.private_bytes))?;
     record(
         out,
         verdict("idle_working_set", m.working_set as f64 / MB, 50.0, "MB"),
     )?;
     // The budget is "< 0.5%"; the verdict file uses <=, the same at this precision.
     record(out, verdict("idle_cpu", cpu, 0.5, "percent"))
+}
+
+/// Idle private bytes as an informational entry (no limit, no pass/fail): the data-store ticket's threshold input.
+fn private_bytes_entry(bytes: u64) -> serde_json::Value {
+    json!({ "budget": "idle_private_bytes", "value": bytes as f64 / MB, "unit": "MB", "informational": true })
 }
 
 /// The Owner's Run value as it was, written back on drop (or removed again when there was none).
@@ -168,6 +174,15 @@ fn measure(child: &mut Child, seconds: u64) -> Result<(ProcessMetrics, f64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idle_private_bytes_is_informational_without_a_verdict() {
+        let e = private_bytes_entry(12_500_000);
+        assert_eq!(e["budget"], "idle_private_bytes");
+        assert_eq!(e["value"], 12.5);
+        assert_eq!(e["informational"], true);
+        assert!(e.get("pass").is_none() && e.get("limit").is_none());
+    }
 
     #[test]
     fn exited_process_is_an_error_not_a_pass() {

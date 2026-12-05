@@ -1,7 +1,9 @@
 //! Non-admin, disk-backed File index (ADR-0009, R-013): SQLite + FTS5 over configured local
 //! folders, kept current via incremental events. Never touches UNC/network paths and never logs
 //! file names or paths (D-020).
-use crate::providers::files::{parse_file_filter, path_matches_extensions, LIMIT};
+use crate::providers::files::{
+    parse_file_filter, path_matches_extensions, ParsedFileFilter, LIMIT,
+};
 use rusqlite::{params, Connection, OpenFlags};
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
@@ -280,13 +282,20 @@ impl FileIndex {
 
     /// Searches indexed file names, honoring `/ext` and `kind:<type>` filters, returning at most `limit.min(LIMIT)` full paths.
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<String>, rusqlite::Error> {
+        self.search_filter(&parse_file_filter(query), limit)
+    }
+
+    /// Like `search`, for a query the caller has already parsed (the file search policy parses once).
+    pub fn search_filter(
+        &self,
+        filter: &ParsedFileFilter,
+        limit: usize,
+    ) -> Result<Vec<String>, rusqlite::Error> {
         let cap = limit.min(LIMIT);
-        let trimmed = query.trim();
-        if trimmed.is_empty() || cap == 0 {
+        if (filter.query.is_empty() && filter.extensions.is_empty()) || cap == 0 {
             return Ok(Vec::new());
         }
 
-        let filter = parse_file_filter(trimmed);
         let mut results = Vec::new();
         let mut seen = HashSet::new();
 
@@ -315,11 +324,7 @@ impl FileIndex {
             return Ok(results);
         }
 
-        let search_text = if filter.extensions.is_empty() {
-            trimmed
-        } else {
-            filter.query.as_str()
-        };
+        let search_text = filter.query.as_str();
         let fetch_cap = if filter.extensions.is_empty() {
             cap
         } else {

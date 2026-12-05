@@ -33,7 +33,7 @@ ON CONFLICT(path) DO UPDATE SET
 WHERE files.name != excluded.name OR files.gen != excluded.gen OR files.ext != excluded.ext";
 
 /// Bump on any schema change; an index at another version is dropped and rebuilt by rescan.
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 const DROP_SQL: &str = "
 DROP TRIGGER IF EXISTS files_ai;
@@ -75,10 +75,12 @@ CREATE TRIGGER IF NOT EXISTS files_au AFTER UPDATE OF path, name ON files BEGIN
 END;
 ";
 
-/// Lowercase text after the last `.` of `name` (empty when none), the `ext` column value.
+/// Lowercase `Path::extension` of `name` (empty when none, so `.gitignore` has none), the `ext`
+/// column value; agrees with `path_matches_extensions` on the Windows Search path.
 fn ext_of(name: &str) -> String {
-    name.rsplit_once('.')
-        .map_or_else(String::new, |(_, e)| e.to_lowercase())
+    Path::new(name)
+        .extension()
+        .map_or_else(String::new, |e| e.to_string_lossy().to_lowercase())
 }
 
 /// Creates the schema, first dropping an index written by another schema version (rescan refills it).
@@ -355,7 +357,6 @@ impl FileIndex {
         }
 
         let search_text = filter.query.as_str();
-        let fetch_cap = cap;
 
         // `ext IN (..)` pushes the extension filter into SQL (index on `ext`), so the fetch cap
         // never starves the wanted extension; empty when no extension is asked for.
@@ -385,7 +386,7 @@ impl FileIndex {
             ))?;
             let mut args = vec![Value::Text(fts_query)];
             args.extend(ext_values.iter().cloned());
-            args.push(Value::Integer(fetch_cap as i64));
+            args.push(Value::Integer(cap as i64));
             let rows = stmt.query_map(params_from_iter(args), |r| r.get::<_, String>(0))?;
             for row in rows {
                 let path = row?;

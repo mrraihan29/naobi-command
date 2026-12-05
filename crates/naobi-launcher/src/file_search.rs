@@ -113,20 +113,10 @@ pub fn route_answer(
             if !local_paths.is_empty() {
                 emit_early(local_paths.clone());
             }
-            let ws_q = if filter.extensions.is_empty() {
-                q
-            } else {
-                filter.query.as_str()
-            };
-            let merged = match backend.query(ws_q) {
-                Ok(mut ws_paths) => {
-                    ws_paths.retain(|p| path_matches_extensions(p, &filter.extensions));
-                    merge_paths(local_paths, ws_paths, LIMIT)
-                }
-                Err(_) => local_paths,
-            };
+            // A failed Windows Search answers no paths, leaving the local ones.
+            let ws = ask_windows_search(backend, q, &filter);
             Answer {
-                paths: merged,
+                paths: merge_paths(local_paths, ws.paths, LIMIT),
                 unavailable: Some(false),
             }
         }

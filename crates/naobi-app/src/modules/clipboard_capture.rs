@@ -41,6 +41,7 @@ pub fn register(m: &mut Modules) {
         return;
     };
     let history = SHARED.get_or_init(|| share(history)).clone();
+    // Read here, not in `apply_settings`: the store does not exist before this step.
     let settings = crate::state().settings.clone().unwrap_or_default();
     set_config(&settings);
     let (tx, rx): (Sender<Change>, Receiver<Change>) = mpsc::channel();
@@ -63,6 +64,19 @@ pub fn register(m: &mut Modules) {
     if !clipboard::install_listener() {
         tracing::warn!("clipboard history is off: the change listener was not installed");
     }
+}
+
+/// Test hook: an in-memory history stands in for the store `register` opens.
+#[cfg(test)]
+pub(crate) fn install_for_test() {
+    SHARED.get_or_init(|| {
+        let db = Db::open_in_memory().expect("in-memory db");
+        share(History::new(
+            db,
+            Box::new(DpapiCipher),
+            Box::new(SystemClock),
+        ))
+    });
 }
 
 /// `[clipboard]` of the live settings, at start and on every hot reload. Lowered limits apply at once.

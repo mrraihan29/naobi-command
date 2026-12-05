@@ -59,6 +59,11 @@ fn index_db_path() -> Option<PathBuf> {
 }
 
 /// Applies updated `[files]` settings; wakes the file-index thread to re-watch and re-sync if changed.
+#[cfg(test)]
+pub(crate) fn current_config() -> Files {
+    config().lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 pub fn set_config(files: &Files) {
     let mut guard = config().lock().unwrap_or_else(|e| e.into_inner());
     if *guard != *files {

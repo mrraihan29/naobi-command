@@ -37,7 +37,6 @@ pub enum EventKind {
     ClipboardChanged,
     Resume,
     DisplayChanged,
-    SettingsChanged,
     Timer,
 }
 
@@ -47,7 +46,6 @@ impl EventKind {
             AppEvent::ClipboardChanged(_) => Some(Self::ClipboardChanged),
             AppEvent::Resume => Some(Self::Resume),
             AppEvent::DisplayChanged => Some(Self::DisplayChanged),
-            AppEvent::SettingsChanged => Some(Self::SettingsChanged),
             AppEvent::Timer(_) => Some(Self::Timer),
             _ => None,
         }
@@ -151,6 +149,18 @@ impl Router {
     }
 }
 
+/// The one place a settings value reaches the modules, at startup and on every hot reload (D-009). A
+/// plain function, not an event handler: handlers run on the UI thread and the clipboard purge must
+/// not. The theme schedule is a separate step because it needs the platform (timers).
+pub fn apply_settings(settings: &naobi_core::settings::Settings) {
+    aot::set_config(settings);
+    clipboard_capture::set_config(settings);
+    builtin::set_quicklinks(settings.quicklinks.clone());
+    builtin::set_calc_rem_base_px(settings.calculator.rem_base_px);
+    builtin::set_currency_config(&settings.currency);
+    files::set_config(&settings.files);
+}
+
 /// One line per module. The module items add theirs here.
 // seam NCMD-17, 24: files and picker register here.
 pub fn register_all(modules: &mut Modules) {
@@ -189,6 +199,44 @@ mod tests {
         fn run(&self, _id: &ItemId, _a: ActionId, _cx: &mut Cx) -> naobi_core::command::Outcome {
             naobi_core::command::Outcome::Done
         }
+    }
+
+    // @R-009
+    #[test]
+    fn r009_apply_settings_reaches_every_module_config() {
+        use naobi_core::quicklink::Quicklink;
+        use naobi_core::settings::Settings;
+        clipboard_capture::install_for_test();
+        let mut s = Settings {
+            quicklinks: vec![Quicklink {
+                name: "Wiki".into(),
+                alias: "wk".into(),
+                url: "https://wiki.example/{query}".into(),
+            }],
+            ..Settings::default()
+        };
+        s.calculator.rem_base_px = 20.0;
+        s.currency.default_currency = "EUR".into();
+        s.aot.border = false;
+        s.hotkeys.insert(
+            naobi_aot::commands::HOTKEY.into(),
+            naobi_core::chord::KeyChord::parse("Ctrl+Alt+T").expect("chord"),
+        );
+        s.clipboard.ignored_apps = vec!["secret.exe".into()];
+        s.files.roots = vec!["D:/apply-settings-test".into()];
+        apply_settings(&s);
+        assert_eq!(builtin::quicklinks().all(), s.quicklinks);
+        assert!((builtin::calc_config().rem_base_px() - 20.0).abs() < f64::EPSILON);
+        assert_eq!(builtin::calc_config().default_currency(), "EUR");
+        assert_eq!(
+            aot::config().chord(),
+            s.hotkeys[naobi_aot::commands::HOTKEY].to_string()
+        );
+        assert!(!aot::config().chord().is_empty());
+        let shared = clipboard_capture::shared().expect("history");
+        let ignored = shared.lock().expect("lock").ignored().to_vec();
+        assert_eq!(ignored, vec!["secret.exe".to_string()]);
+        assert_eq!(files::current_config().roots, s.files.roots);
     }
 
     fn hk(s: &str) -> HotkeyId {
@@ -258,10 +306,6 @@ mod tests {
     #[test]
     fn event_kinds_cover_the_module_events_only() {
         assert_eq!(EventKind::of(&AppEvent::Resume), Some(EventKind::Resume));
-        assert_eq!(
-            EventKind::of(&AppEvent::SettingsChanged),
-            Some(EventKind::SettingsChanged)
-        );
         assert_eq!(
             EventKind::of(&AppEvent::DisplayChanged),
             Some(EventKind::DisplayChanged)

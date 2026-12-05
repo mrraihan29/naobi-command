@@ -727,3 +727,53 @@ fn t28_ext_and_kind_filters_narrow_file_index_and_hide_non_files() {
     );
     assert_eq!(titles(&s, Some("Files")), ["budget_2026.pdf"]);
 }
+
+// @R-013
+#[test]
+fn r013_text_plus_extension_finds_match_past_non_matching_text_hits() {
+    let tmp = TempDir::new("ext-text");
+    let root = tmp.0.join("root");
+    std::fs::create_dir_all(&root).unwrap_or_else(|e| panic!("{e}"));
+    // Many shorter non-pdf names outrank the pdf, so a fetch-then-filter search misses it.
+    for i in 0..100 {
+        std::fs::write(root.join(format!("rep{i:03}.txt")), "x").unwrap_or_else(|e| panic!("{e}"));
+    }
+    let pdf = root.join("rep-final-quarterly-summary.PDF");
+    std::fs::write(&pdf, "x").unwrap_or_else(|e| panic!("{e}"));
+
+    let mut idx = FileIndex::open_in_memory().unwrap_or_else(|e| panic!("{e}"));
+    idx.sync_roots(&[root], &[])
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let want = vec![pdf.to_string_lossy().into_owned()];
+    assert_eq!(idx.search("rep /pdf", LIMIT).unwrap_or_default(), want);
+    assert_eq!(idx.search("/pdf", LIMIT).unwrap_or_default(), want);
+}
+
+// @R-013
+#[test]
+fn r013_old_schema_index_is_rebuilt_by_rescan_not_migrated() {
+    let tmp = TempDir::new("old-schema");
+    let root = tmp.0.join("root");
+    std::fs::create_dir_all(&root).unwrap_or_else(|e| panic!("{e}"));
+    let doc = root.join("plan.pdf");
+    std::fs::write(&doc, "x").unwrap_or_else(|e| panic!("{e}"));
+    let db_path = tmp.0.join("idx.db");
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap_or_else(|e| panic!("{e}"));
+        conn.execute_batch(
+            "CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE,
+                 name TEXT NOT NULL, gen INTEGER NOT NULL DEFAULT 0);
+             INSERT INTO files (path, name, gen) VALUES ('C:\\stale\\gone.pdf', 'gone.pdf', 1);",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    }
+    let mut idx = FileIndex::open(&db_path).unwrap_or_else(|e| panic!("open: {e}"));
+    assert!(idx.search("/pdf", LIMIT).unwrap_or_default().is_empty());
+    idx.sync_roots(&[root], &[])
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        idx.search("/pdf", LIMIT).unwrap_or_default(),
+        vec![doc.to_string_lossy().into_owned()]
+    );
+}

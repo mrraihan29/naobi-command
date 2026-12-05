@@ -46,10 +46,12 @@ fn build(dir: &std::path::Path, n: usize) -> R<FileIndex> {
     let mut conn = Connection::open(&db)?;
     let tx = conn.transaction()?;
     {
-        let mut ins = tx.prepare("INSERT INTO files (path, name, gen) VALUES (?1, ?2, 1)")?;
+        let mut ins =
+            tx.prepare("INSERT INTO files (path, name, ext, gen) VALUES (?1, ?2, ?3, 1)")?;
         for i in 0..n {
             let (p, name) = fixture(i);
-            ins.execute(params![p, name])?;
+            let ext = name.rsplit_once('.').map_or("", |(_, e)| e);
+            ins.execute(params![p, name, ext])?;
         }
     }
     tx.commit()?;

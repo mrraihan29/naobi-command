@@ -991,3 +991,13 @@ entries:
     statement: "The FX refresh scheduler keeps the app network-silent (R-010, ADR-0008) through six invariants: (a) at most one automatic refresh per 24 h even with a stale rates file; (b) while a fetch is in flight, automatic and manual requests are both refused; (c) a manual refresh does not consume the automatic 24 h slot; (d) a failed automatic fetch still counts as an attempt; (e) a rates file with a future modification time is fresh; (f) with auto-refresh disabled there is never an automatic fetch. Manual refresh is unlimited apart from the in-flight rule, and the in-flight flag is cleared when the fetch thread ends, including on failure and on a failed spawn."
     links:
       decisions: ["D-047@1"]
+  - id: D-049
+    type: decision
+    version: 1
+    status: active
+    topic: 8
+    answer: "Spec NCMD-58 approved by the Owner after six grilling rounds (2026-12-05), with the File index schema change approved at grilling; implemented in NCMD-67."
+    recommendation: "Keep a lowercase ext column with an index on (ext, length(name), path) in the File index, and push the extension filter into SQL for extension-only and text-plus-extension queries."
+    statement: "Measure-first rule: the extension index was built only because the NCMD-59 bench (crates/naobi-launcher/tests/file_filter_perf.rs, release, 100k synthetic files, machine about 50% CPU busy, integration commit 3207c37) put the extension filter above the 25 ms keystroke budget: p95 48.71 ms for /pdf and 65.61 ms for report /pdf. After the ext column and index, the same bench gave p95 0.04 ms for /pdf and 17.93 ms for report /pdf. The index schema version (SQLite user_version) is 2; an index at any other version is dropped and rebuilt by the startup rescan, never migrated in place."
+    links:
+      decisions: ["D-048@1"]

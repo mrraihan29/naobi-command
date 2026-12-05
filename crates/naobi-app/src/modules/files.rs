@@ -56,6 +56,12 @@ fn index_db_path() -> Option<PathBuf> {
     naobi_core::paths::data_dir().map(|d| d.join(INDEX_FILE))
 }
 
+/// Test hook: the `[files]` settings the module holds now.
+#[cfg(test)]
+pub(crate) fn current_config() -> Files {
+    config().lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 /// Applies updated `[files]` settings; wakes the file-index thread to re-watch and re-sync if changed.
 pub fn set_config(files: &Files) {
     let mut guard = config().lock().unwrap_or_else(|e| e.into_inner());

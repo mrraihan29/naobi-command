@@ -24,6 +24,10 @@ impl QuicklinkSet {
         *self.0.write().unwrap_or_else(|e| e.into_inner()) = links;
     }
 
+    pub fn all(&self) -> Vec<Quicklink> {
+        self.0.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
     /// The quicklink for `text` (`<alias> <rest>`, the alias compared without case), the search text
     /// and the URL built from it.
     fn resolve(&self, text: &str) -> Option<(Quicklink, String, String)> {

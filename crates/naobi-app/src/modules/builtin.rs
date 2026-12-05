@@ -25,7 +25,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
 
 /// The quicklinks of the live settings: the settings load and every hot reload `set` them.
-fn quicklinks() -> &'static QuicklinkSet {
+pub(crate) fn quicklinks() -> &'static QuicklinkSet {
     static SET: OnceLock<QuicklinkSet> = OnceLock::new();
     SET.get_or_init(QuicklinkSet::default)
 }
@@ -34,7 +34,7 @@ pub fn set_quicklinks(links: Vec<Quicklink>) {
     quicklinks().set(links);
 }
 
-fn calc_config() -> &'static CalcConfig {
+pub(crate) fn calc_config() -> &'static CalcConfig {
     static CFG: OnceLock<CalcConfig> = OnceLock::new();
     CFG.get_or_init(CalcConfig::default)
 }

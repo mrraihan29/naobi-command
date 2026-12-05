@@ -682,3 +682,41 @@ fn t26_windows_settings_catalog_and_terminal_profiles() {
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn t64_settings_uris_and_volume_levels_are_data() {
+    use naobi_core::command::{CommandSource, Query};
+    use naobi_launcher::providers::ms_settings::WindowsSettingsSource;
+    use SystemCommand::*;
+
+    let uris = [
+        (OpenWindowsSettings, "ms-settings:"),
+        (OpenNightLightSettings, "ms-settings:nightlight"),
+        (OpenSoundSettings, "ms-settings:sound"),
+        (OpenWifiSettings, "ms-settings:network-wifi"),
+        (OpenBluetoothSettings, "ms-settings:bluetooth"),
+    ];
+    for (c, uri) in uris {
+        assert_eq!(c.settings_uri(), Some(uri));
+        assert_eq!(c.volume_level(), None);
+    }
+    let levels = [
+        (Volume0, 0),
+        (Volume25, 25),
+        (Volume50, 50),
+        (Volume75, 75),
+        (Volume100, 100),
+    ];
+    for (c, level) in levels {
+        assert_eq!(c.volume_level(), Some(level));
+        assert_eq!(c.settings_uri(), None);
+    }
+
+    let catalog = WindowsSettingsSource::new().items(&Query::default());
+    for (_, uri) in uris {
+        assert!(
+            catalog.iter().all(|i| i.id.0 != format!("winset:{uri}")),
+            "{uri} is duplicated in the catalog"
+        );
+    }
+}

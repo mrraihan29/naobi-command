@@ -33,7 +33,7 @@ Cargo workspace, one crate per module: `naobi-core` (kernel and UI data types), 
 
 ### Issue tracker
 
-GitHub Issues on `mrraihan29/naobi-command`. See `docs/agents/issue-tracker.md`.
+Plane project NCMD "Naobi Command" (workspace `naobi`, via Plane MCP). See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 

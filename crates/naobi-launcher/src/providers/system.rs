@@ -164,6 +164,30 @@ impl SystemCommand {
         }
     }
 
+    /// The `ms-settings:` URI this command opens, if it is a Settings shortcut.
+    pub fn settings_uri(self) -> Option<&'static str> {
+        match self {
+            Self::OpenWindowsSettings => Some("ms-settings:"),
+            Self::OpenNightLightSettings => Some("ms-settings:nightlight"),
+            Self::OpenSoundSettings => Some("ms-settings:sound"),
+            Self::OpenWifiSettings => Some("ms-settings:network-wifi"),
+            Self::OpenBluetoothSettings => Some("ms-settings:bluetooth"),
+            _ => None,
+        }
+    }
+
+    /// The master volume percent this command sets, if it is a volume preset.
+    pub fn volume_level(self) -> Option<u8> {
+        match self {
+            Self::Volume0 => Some(0),
+            Self::Volume25 => Some(25),
+            Self::Volume50 => Some(50),
+            Self::Volume75 => Some(75),
+            Self::Volume100 => Some(100),
+            _ => None,
+        }
+    }
+
     /// True when the first Enter only arms the command (R-020).
     pub fn armed(self) -> bool {
         matches!(

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- Naobi Command — Display Master (Paper Seal + Ink/Oxide) -->
+  <rect x="16" y="16" width="224" height="224" rx="36" fill="#FAF8F2" stroke="#393732" stroke-width="6"/>
+  <rect x="34" y="56" width="12" height="144" rx="6" fill="#914A3B"/>
+  <path d="M 78 92 L 126 128 L 78 164" fill="none" stroke="#171714" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="138" y="146" width="58" height="20" rx="10" fill="#171714"/>
+</svg>

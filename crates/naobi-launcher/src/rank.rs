@@ -68,6 +68,18 @@ pub struct Hit {
 }
 
 impl Hit {
+    /// A row shown without scoring (file rows, mode rows, fallbacks).
+    pub fn unranked(src: Source, item: Item) -> Self {
+        Self {
+            src,
+            item,
+            exact: false,
+            total: 0.0,
+            opens: 0.0,
+            matched: Vec::new(),
+        }
+    }
+
     pub fn id(&self) -> &ItemId {
         &self.item.id
     }

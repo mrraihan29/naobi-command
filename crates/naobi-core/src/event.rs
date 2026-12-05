@@ -13,6 +13,5 @@ pub enum AppEvent {
     Resume,
     DisplayChanged,
     ShowRequested,
-    SettingsChanged,
     Timer(TimerId),
 }

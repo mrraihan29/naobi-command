@@ -82,6 +82,10 @@ impl CalcConfig {
         lock(&self.0).rem_base_px
     }
 
+    pub fn default_currency(&self) -> String {
+        lock(&self.0).default_currency.clone()
+    }
+
     pub fn set_currency(&self, default_currency: &str, number_format: &str) {
         let mut s = lock(&self.0);
         let code = default_currency.trim().to_ascii_uppercase();
@@ -245,6 +249,60 @@ pub fn should_auto_refresh(
             Err(_) => false,
         },
         _ => true,
+    }
+}
+
+/// FX refresh policy (R-010, D-048): automatic and manual refresh requests, the in-flight flag
+/// and the last automatic attempt. Time is an argument; the app owns the lock and the thread.
+pub struct FxScheduler {
+    auto_refresh: bool,
+    in_flight: bool,
+    last_auto_attempt: Option<SystemTime>,
+}
+
+impl Default for FxScheduler {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl FxScheduler {
+    pub fn new() -> Self {
+        Self {
+            auto_refresh: true,
+            in_flight: false,
+            last_auto_attempt: None,
+        }
+    }
+
+    pub fn set_auto_refresh(&mut self, on: bool) {
+        self.auto_refresh = on;
+    }
+
+    /// True when a fetch may start now; marks it in flight and consumes the automatic slot.
+    pub fn try_auto(&mut self, fx_path: Option<&Path>, now: SystemTime) -> bool {
+        if self.in_flight
+            || !should_auto_refresh(fx_path, self.auto_refresh, self.last_auto_attempt, now)
+        {
+            return false;
+        }
+        self.in_flight = true;
+        self.last_auto_attempt = Some(now);
+        true
+    }
+
+    /// True when a manual fetch may start now; only the in-flight rule applies.
+    pub fn try_manual(&mut self) -> bool {
+        if self.in_flight {
+            return false;
+        }
+        self.in_flight = true;
+        true
+    }
+
+    /// Clears the in-flight flag when the fetch ends, on success, failure or failed spawn.
+    pub fn finish(&mut self) {
+        self.in_flight = false;
     }
 }
 

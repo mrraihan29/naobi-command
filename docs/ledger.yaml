@@ -1001,3 +1001,13 @@ entries:
     statement: "Measure-first rule: the extension index was built only because the NCMD-59 bench (crates/naobi-launcher/tests/file_filter_perf.rs, release, 100k synthetic files, machine about 50% CPU busy, integration commit 3207c37) put the extension filter above the 25 ms keystroke budget: p95 48.71 ms for /pdf and 65.61 ms for report /pdf. After the ext column and index, the same bench gave p95 0.04 ms for /pdf and 17.93 ms for report /pdf. The index schema version (SQLite user_version) is 2; an index at any other version is dropped and rebuilt by the startup rescan, never migrated in place."
     links:
       decisions: ["D-048@1"]
+  - id: D-050
+    type: decision
+    version: 1
+    status: active
+    topic: 8
+    answer: "Spec NCMD-58 approved by the Owner after six grilling rounds (2026-12-05); the baseline was taken in NCMD-59, and NCMD-68 (T7) and NCMD-70 (T12) were closed as wontfix on its numbers."
+    recommendation: "Do not trim the data-store page caches or restructure ranked items and module start-up until a naobi-perf run shows a budget breached or within 20% of its limit."
+    statement: "Measure-first baseline on 2026-12-05, integration commit ba802f6, release build with --features perf, dogfood instance and PowerToys absent. All R-006 budgets passed: hotkey_to_visible p95 38.33 ms (limit 50); keystroke_to_results p95_est 14.25 ms over 10,000 items, conservative bound 21.20 ms (limit 25); start_to_tray_ready 54.51 ms (limit 300); start_to_window_ready 310.80 ms (limit 1500); idle working set 43.75 MB (limit 50) with 15.19 MB private and 0.0% CPU; release exe 15.88 MB (limit 20); no socket in 10 minutes. Idle cost of the Owner's real data: the same idle run seeded with a copy of the Owner's naobi.db (19.3 MB, plus WAL) gave 15.94 MB private and 44.32 MB working set against 15.27 MB and 43.78 MB empty, so every naobi.db connection's page cache together costs at most about 0.7 MB. Hence T7 (trim connection caches, threshold 2 MB) and T12 (keystroke and cold start, threshold 20% headroom) were not built."
+    links:
+      decisions: ["D-049@1"]

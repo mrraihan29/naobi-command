@@ -4,7 +4,6 @@ use super::clipboard_capture::DpapiCipher;
 use super::{EventKind, Modules};
 use crate::logging;
 use naobi_core::command::Outcome;
-use naobi_core::db::Db;
 use naobi_core::event::AppEvent;
 use naobi_core::quicklink::Quicklink;
 use naobi_launcher::calc_history::CalcHistory;
@@ -213,7 +212,7 @@ pub fn start_fx_scheduler() {
 pub fn register(m: &mut Modules) {
     ensure_fx_path();
     let cfg = calc_config().clone();
-    let calc_history = open_data_db("calculation history")
+    let calc_history = crate::open_data_db("calculation history")
         .map(|db| Arc::new(Mutex::new(CalcHistory::open(db, Box::new(DpapiCipher)))));
     m.register_source(Box::new(CalcSource::new(
         calc_history.clone(),
@@ -282,26 +281,10 @@ fn now_ms() -> i64 {
         .map_or(0, |d| d.as_millis() as i64)
 }
 
-fn open_data_db(label: &str) -> Option<Db> {
-    let opened = (|| {
-        let path = naobi_core::paths::data_dir()?.join("naobi.db");
-        std::fs::create_dir_all(path.parent()?).ok()?;
-        let seed = random::random16().ok()?;
-        Db::open(&path, move || seed).ok()
-    })();
-    if opened.is_none() {
-        tracing::warn!(
-            store = label,
-            "the history store is off: naobi.db could not be opened"
-        );
-    }
-    opened
-}
-
 /// The run history on its own connection to the data file (D-038). None when the store cannot be
 /// opened: `>` still runs lines, without history.
 fn open_run_history() -> Option<RunHistory> {
-    let db = open_data_db("run history")?;
+    let db = crate::open_data_db("run history")?;
     let opened = RunHistory::open(db, Box::new(DpapiCipher), now_ms()).ok();
     if opened.is_none() {
         tracing::warn!("the run history is off: the store could not be opened");

@@ -238,15 +238,27 @@ fn registry() -> modules::Modules {
     m
 }
 
+/// One connection to the data file (naobi.db), each caller its own. None when the data directory,
+/// the first-run salt seed or the file cannot be had; the failure is logged once with the caller's
+/// `label`, never content.
+pub(crate) fn open_data_db(label: &str) -> Option<Db> {
+    let opened = (|| {
+        let path = naobi_core::paths::data_dir()?.join("naobi.db");
+        std::fs::create_dir_all(path.parent()?).ok()?;
+        let seed = naobi_win32::random::random16().ok()?;
+        Db::open(&path, move || seed).ok()
+    })();
+    if opened.is_none() {
+        tracing::warn!(store = label, "naobi.db could not be opened");
+    }
+    opened
+}
+
 /// The engine with the Owner's frecency. When the store cannot be opened the history is kept in
 /// memory for this run, with a Notice.
 fn build_controller() -> (Option<Controller>, Option<Notice>) {
     let now = SystemClock.now_ms() / 1000;
-    let on_disk = naobi_core::paths::data_dir().and_then(|dir| {
-        std::fs::create_dir_all(&dir).ok()?;
-        let random = naobi_win32::random::random16().ok()?;
-        Db::open(&dir.join("naobi.db"), move || random).ok()
-    });
+    let on_disk = open_data_db("history");
     let (db, warn) = match on_disk {
         Some(db) => (db, None),
         None => match Db::open_in_memory() {

@@ -7,11 +7,10 @@ use naobi_clipboard::capture::{capture, Capture};
 use naobi_clipboard::limits::Limiter;
 use naobi_clipboard::view::{share, Shared};
 use naobi_clipboard::{Captured, Cipher, ClipSource, Clock, Content, Flags, History};
-use naobi_core::db::Db;
 use naobi_core::event::AppEvent;
 use naobi_core::settings::Settings;
 use naobi_win32::clipboard::{self, Snapshot};
-use naobi_win32::{dpapi, random};
+use naobi_win32::dpapi;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -70,7 +69,7 @@ pub fn register(m: &mut Modules) {
 #[cfg(test)]
 pub(crate) fn install_for_test() {
     SHARED.get_or_init(|| {
-        let db = Db::open_in_memory().expect("in-memory db");
+        let db = naobi_core::db::Db::open_in_memory().expect("in-memory db");
         share(History::new(
             db,
             Box::new(DpapiCipher),
@@ -94,10 +93,7 @@ pub fn set_config(settings: &Settings) {
 
 /// The history on its own connection to the data file: the worker thread owns it.
 fn open_history() -> Option<History> {
-    let path = naobi_core::paths::data_dir()?.join("naobi.db");
-    std::fs::create_dir_all(path.parent()?).ok()?;
-    let seed = random::random16().ok()?;
-    let db = Db::open(&path, move || seed).ok()?;
+    let db = crate::open_data_db("clipboard history")?;
     Some(History::new(
         db,
         Box::new(DpapiCipher),

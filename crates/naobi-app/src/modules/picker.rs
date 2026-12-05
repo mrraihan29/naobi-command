@@ -7,27 +7,17 @@ use naobi_core::ids::HotkeyId;
 use naobi_core::notice::{Notice, NoticeKind};
 use naobi_picker::view::HOTKEY;
 use naobi_picker::{pick, ColorHistory, ColorHistoryView, PickerCommands, Shared};
+use naobi_win32::clipboard_marker;
 use naobi_win32::picker::{overlay, ScreenGrab};
-use naobi_win32::{clipboard_marker, random};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// The history on its own connection to the data file; in memory when the file cannot be opened,
 /// so a pick still copies.
 fn open_history() -> Option<Shared> {
-    let on_disk = naobi_core::paths::data_dir().and_then(|dir| {
-        std::fs::create_dir_all(&dir).ok()?;
-        let seed = random::random16().ok()?;
-        Db::open(&dir.join("naobi.db"), move || seed).ok()
-    });
-    let db = match on_disk {
+    let db = match crate::open_data_db("color history") {
         Some(db) => db,
-        None => {
-            tracing::warn!(
-                "the color history is kept in memory: the data file could not be opened"
-            );
-            Db::open_in_memory().ok()?
-        }
+        None => Db::open_in_memory().ok()?,
     };
     Some(Arc::new(Mutex::new(ColorHistory::new(db))))
 }

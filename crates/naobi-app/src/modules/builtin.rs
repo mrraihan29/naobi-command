@@ -9,8 +9,8 @@ use naobi_core::event::AppEvent;
 use naobi_core::quicklink::Quicklink;
 use naobi_launcher::calc_history::CalcHistory;
 use naobi_launcher::providers::calc::{
-    refresh_rates, should_auto_refresh, CalcConfig, CalcHistoryCommands, CalcHistoryView,
-    CalcSource, FxFeed, FxRefreshCommands, FX_REFRESH_INTERVAL,
+    refresh_rates, CalcConfig, CalcHistoryCommands, CalcHistoryView, CalcSource, FxFeed,
+    FxRefreshCommands, FxScheduler, FX_REFRESH_INTERVAL,
 };
 use naobi_launcher::providers::color::ColorSource;
 use naobi_launcher::providers::dev::{DevEnv, DevSource};
@@ -104,22 +104,9 @@ pub fn step_theme_schedule() {
     }
 }
 
-#[derive(Default)]
-struct FxScheduler {
-    auto_refresh: bool,
-    in_flight: bool,
-    last_auto_attempt: Option<SystemTime>,
-}
-
 fn fx_scheduler() -> &'static Mutex<FxScheduler> {
     static SCHED: OnceLock<Mutex<FxScheduler>> = OnceLock::new();
-    SCHED.get_or_init(|| {
-        Mutex::new(FxScheduler {
-            auto_refresh: true,
-            in_flight: false,
-            last_auto_attempt: None,
-        })
-    })
+    SCHED.get_or_init(|| Mutex::new(FxScheduler::new()))
 }
 
 struct WinHttpFxFeed;
@@ -137,7 +124,7 @@ impl Drop for InFlightGuard {
         fx_scheduler()
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .in_flight = false;
+            .finish();
     }
 }
 
@@ -157,21 +144,11 @@ pub fn set_currency_config(cfg: &naobi_core::settings::Currency) {
     fx_scheduler()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .auto_refresh = cfg.auto_refresh;
+        .set_auto_refresh(cfg.auto_refresh);
 }
 
-fn spawn_fx_refresh(is_auto: bool) {
-    ensure_fx_path();
-    {
-        let mut sched = fx_scheduler().lock().unwrap_or_else(|e| e.into_inner());
-        if sched.in_flight {
-            return;
-        }
-        sched.in_flight = true;
-        if is_auto {
-            sched.last_auto_attempt = Some(SystemTime::now());
-        }
-    }
+/// Spawns the fetch thread; the caller has already marked the scheduler in flight.
+fn spawn_fx_refresh() {
     let cfg = calc_config().clone();
     if std::thread::Builder::new()
         .name("fx-refresh".into())
@@ -193,7 +170,18 @@ fn spawn_fx_refresh(is_auto: bool) {
         fx_scheduler()
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .in_flight = false;
+            .finish();
+    }
+}
+
+fn refresh_fx_manually() {
+    ensure_fx_path();
+    let ok = fx_scheduler()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .try_manual();
+    if ok {
+        spawn_fx_refresh();
     }
 }
 
@@ -203,21 +191,13 @@ pub fn maybe_auto_refresh_fx() {
         return;
     }
     ensure_fx_path();
-    let (auto_refresh, in_flight, last_attempt) = {
-        let s = fx_scheduler().lock().unwrap_or_else(|e| e.into_inner());
-        (s.auto_refresh, s.in_flight, s.last_auto_attempt)
-    };
-    if in_flight {
-        return;
-    }
     let path = calc_config().fx_path();
-    if should_auto_refresh(
-        path.as_deref(),
-        auto_refresh,
-        last_attempt,
-        SystemTime::now(),
-    ) {
-        spawn_fx_refresh(true);
+    let ok = fx_scheduler()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .try_auto(path.as_deref(), SystemTime::now());
+    if ok {
+        spawn_fx_refresh();
     }
 }
 
@@ -241,7 +221,7 @@ pub fn register(m: &mut Modules) {
         Box::new(now_ms),
     )));
     m.register_source(Box::new(FxRefreshCommands::new(Arc::new(|| {
-        spawn_fx_refresh(false);
+        refresh_fx_manually();
         Outcome::Done
     }))));
     m.subscribe_event(

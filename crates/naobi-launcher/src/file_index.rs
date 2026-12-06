@@ -1,7 +1,7 @@
 //! Non-admin, disk-backed File index (ADR-0009, R-013): SQLite + FTS5 over configured local
 //! folders, kept current via incremental events. Never touches UNC/network paths and never logs
 //! file names or paths (D-020).
-use crate::providers::files::{parse_file_filter, path_matches_extensions, LIMIT};
+use crate::providers::files::{parse_file_filter, ParsedFileFilter, LIMIT};
 use rusqlite::{params, Connection, OpenFlags};
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
@@ -24,11 +24,24 @@ const DEFAULT_USER_DIRS: [&str; 12] = [
 const SYNC_BATCH: usize = 500;
 
 const UPSERT_FILE_SQL: &str = "
-INSERT INTO files (path, name, gen) VALUES (?1, ?2, ?3)
+INSERT INTO files (path, name, ext, gen) VALUES (?1, ?2, ?3, ?4)
 ON CONFLICT(path) DO UPDATE SET
     name = excluded.name,
+    ext  = excluded.ext,
     gen  = excluded.gen
-WHERE files.name != excluded.name OR files.gen != excluded.gen";
+WHERE files.name != excluded.name OR files.gen != excluded.gen OR files.ext != excluded.ext";
+
+/// Bump on any schema change; an index at another version is dropped and rebuilt by rescan.
+const SCHEMA_VERSION: i64 = 3;
+
+const DROP_SQL: &str = "
+DROP TRIGGER IF EXISTS files_ai;
+DROP TRIGGER IF EXISTS files_ad;
+DROP TRIGGER IF EXISTS files_au;
+DROP TABLE IF EXISTS files_fts;
+DROP TABLE IF EXISTS files;
+DROP TABLE IF EXISTS meta;
+";
 
 const SCHEMA_SQL: &str = "
 CREATE TABLE IF NOT EXISTS meta (
@@ -39,8 +52,10 @@ CREATE TABLE IF NOT EXISTS files (
     id   INTEGER PRIMARY KEY,
     path TEXT NOT NULL UNIQUE,
     name TEXT NOT NULL,
+    ext  TEXT NOT NULL DEFAULT '',
     gen  INTEGER NOT NULL DEFAULT 0
 );
+CREATE INDEX IF NOT EXISTS files_ext_idx ON files(ext, length(name), path);
 CREATE VIRTUAL TABLE IF NOT EXISTS files_fts USING fts5(
     name,
     content='files',
@@ -58,6 +73,24 @@ CREATE TRIGGER IF NOT EXISTS files_au AFTER UPDATE OF path, name ON files BEGIN
     INSERT INTO files_fts(rowid, name) VALUES (new.id, new.name);
 END;
 ";
+
+/// Lowercase `Path::extension` of `name` (empty when none, so `.gitignore` has none), the `ext`
+/// column value; agrees with `path_matches_extensions` on the Windows Search path.
+fn ext_of(name: &str) -> String {
+    Path::new(name)
+        .extension()
+        .map_or_else(String::new, |e| e.to_string_lossy().to_lowercase())
+}
+
+/// Creates the schema, first dropping an index written by another schema version (rescan refills it).
+fn init_schema(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if version != SCHEMA_VERSION {
+        conn.execute_batch(DROP_SQL)?;
+    }
+    conn.execute_batch(SCHEMA_SQL)?;
+    conn.pragma_update(None, "user_version", SCHEMA_VERSION)
+}
 
 /// Incremental filesystem change applied to `FileIndex`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -187,7 +220,7 @@ impl FileIndex {
              PRAGMA temp_store = DEFAULT;
              PRAGMA mmap_size = 0;",
         )?;
-        conn.execute_batch(SCHEMA_SQL)?;
+        init_schema(&conn)?;
         let _ = conn.execute_batch("PRAGMA shrink_memory;");
         Ok(Self { conn })
     }
@@ -208,7 +241,7 @@ impl FileIndex {
     /// In-memory index for Tier 1 tests.
     pub fn open_in_memory() -> Result<Self, rusqlite::Error> {
         let conn = Connection::open_in_memory()?;
-        conn.execute_batch(SCHEMA_SQL)?;
+        init_schema(&conn)?;
         Ok(Self { conn })
     }
 
@@ -280,13 +313,20 @@ impl FileIndex {
 
     /// Searches indexed file names, honoring `/ext` and `kind:<type>` filters, returning at most `limit.min(LIMIT)` full paths.
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<String>, rusqlite::Error> {
+        self.search_filter(&parse_file_filter(query), limit)
+    }
+
+    /// Like `search`, for a query the caller has already parsed (the file search policy parses once).
+    pub fn search_filter(
+        &self,
+        filter: &ParsedFileFilter,
+        limit: usize,
+    ) -> Result<Vec<String>, rusqlite::Error> {
         let cap = limit.min(LIMIT);
-        let trimmed = query.trim();
-        if trimmed.is_empty() || cap == 0 {
+        if (filter.query.is_empty() && filter.extensions.is_empty()) || cap == 0 {
             return Ok(Vec::new());
         }
 
-        let filter = parse_file_filter(trimmed);
         let mut results = Vec::new();
         let mut seen = HashSet::new();
 
@@ -294,7 +334,7 @@ impl FileIndex {
             let mut stmt = self.conn.prepare_cached(
                 "SELECT path
                  FROM files
-                 WHERE lower(name) LIKE ?1 ESCAPE '\\'
+                 WHERE ext = ?1
                  ORDER BY length(name), path
                  LIMIT ?2",
             )?;
@@ -302,9 +342,9 @@ impl FileIndex {
                 if results.len() >= cap {
                     break;
                 }
-                let pattern = format!("%.{ext}");
                 let left = (cap - results.len()) as i64;
-                let rows = stmt.query_map(params![pattern, left], |r| r.get::<_, String>(0))?;
+                let rows =
+                    stmt.query_map(params![ext.to_lowercase(), left], |r| r.get::<_, String>(0))?;
                 for row in rows {
                     let path = row?;
                     if seen.insert(path.clone()) {
@@ -315,15 +355,15 @@ impl FileIndex {
             return Ok(results);
         }
 
-        let search_text = if filter.extensions.is_empty() {
-            trimmed
+        let search_text = filter.query.as_str();
+
+        // The extension filter runs in SQL, so the fetch cap never starves the wanted extension.
+        // One bound parameter ",pdf,doc," (empty when no extension is asked for) keeps the SQL static.
+        let ext_list = if filter.extensions.is_empty() {
+            String::new()
         } else {
-            filter.query.as_str()
-        };
-        let fetch_cap = if filter.extensions.is_empty() {
-            cap
-        } else {
-            cap.saturating_mul(6).clamp(60, 400)
+            let joined: Vec<String> = filter.extensions.iter().map(|e| e.to_lowercase()).collect();
+            [",", &joined.join(","), ","].concat()
         };
 
         if let Some(fts_query) = fts_prefix_query(search_text) {
@@ -332,15 +372,16 @@ impl FileIndex {
                  FROM files_fts
                  JOIN files f ON f.id = files_fts.rowid
                  WHERE files_fts MATCH ?1
+                   AND (?2 = '' OR instr(?2, ',' || f.ext || ',') > 0)
                  ORDER BY bm25(files_fts), length(f.name), f.path
-                 LIMIT ?2",
+                 LIMIT ?3",
             )?;
-            let rows = stmt.query_map(params![fts_query, fetch_cap as i64], |r| {
+            let rows = stmt.query_map(params![fts_query, ext_list, cap as i64], |r| {
                 r.get::<_, String>(0)
             })?;
             for row in rows {
                 let path = row?;
-                if path_matches_extensions(&path, &filter.extensions) && seen.insert(path.clone()) {
+                if seen.insert(path.clone()) {
                     results.push(path);
                     if results.len() >= cap {
                         break;
@@ -361,19 +402,17 @@ impl FileIndex {
                     "SELECT path, name
                      FROM files
                      WHERE name LIKE ?1 ESCAPE '\\'
+                       AND (?2 = '' OR instr(?2, ',' || ext || ',') > 0)
                      ORDER BY length(name), path
                      LIMIT 500",
                 )?;
-                let rows = stmt.query_map(params![pattern], |r| {
+                let rows = stmt.query_map(params![pattern, ext_list], |r| {
                     Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
                 })?;
                 for row in rows {
                     let (path, name) = row?;
                     let lower = name.to_ascii_lowercase();
-                    if words.iter().all(|w| lower.contains(w))
-                        && path_matches_extensions(&path, &filter.extensions)
-                        && seen.insert(path.clone())
-                    {
+                    if words.iter().all(|w| lower.contains(w)) && seen.insert(path.clone()) {
                         results.push(path);
                         if results.len() >= cap {
                             break;
@@ -396,7 +435,7 @@ fn flush_batch(
     {
         let mut stmt = tx.prepare_cached(UPSERT_FILE_SQL)?;
         for (path, name) in batch {
-            stmt.execute(params![path, name, gen])?;
+            stmt.execute(params![path, name, ext_of(name), gen])?;
         }
     }
     tx.commit()?;
@@ -475,12 +514,12 @@ fn upsert_path(
     let mut stmt = tx.prepare_cached(UPSERT_FILE_SQL)?;
     if meta.is_dir() {
         scan_dir(path, ignore, &mut |p, name| {
-            stmt.execute(params![p, name, gen])?;
+            stmt.execute(params![p, name, ext_of(&name), gen])?;
             Ok(())
         })?;
     } else if meta.is_file() {
         if let (Some(p), Some(name)) = (path.to_str(), path.file_name().and_then(|s| s.to_str())) {
-            stmt.execute(params![p, name, gen])?;
+            stmt.execute(params![p, name, ext_of(name), gen])?;
         }
     }
     Ok(())

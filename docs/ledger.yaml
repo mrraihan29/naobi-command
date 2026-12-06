@@ -980,3 +980,34 @@ entries:
     statement: "Post-Phase 2 Commander Upgrades (Spec #16, tickets #17-#29): upgrades Slint to 1.19.1 (edition 1.19), scopes serde_json to local JSON parsing/reports in naobi-launcher (Terminal profiles), naobi-app, and naobi-perf with no new external crates, and delivers [aliases]/[hotkeys.items]/inline args, Search scope + /ext & kind: filters, [theme.schedule], cycle_app_windows + Restart Frontmost App, local clipboard transforms + temp cleanup, Home + Starred item SQLite v4 persistence, extended offline calculator utilities, Reveal in Explorer / File Locksmith (current-user Restart Manager) / Run as administrator, and full ms-settings: + Terminal profile catalogs."
     links:
       decisions: ["D-012@1", "D-019@5", "D-020@1", "D-034@2"]
+
+  - id: D-048
+    type: decision
+    version: 1
+    status: active
+    topic: 8
+    answer: "Spec NCMD-58 (architecture deepening wave) approved by the Owner after six grilling rounds (2026-12-05); implemented in NCMD-62."
+    recommendation: "Keep the FX refresh rules in a plain scheduler struct in the launcher calc provider, tested at tier 1 with explicit times and no Clock trait; the app holds one mutex around it plus the thread spawn, the 24 h timer and the WinHTTP adapter."
+    statement: "The FX refresh scheduler keeps the app network-silent (R-010, ADR-0008) through six invariants: (a) at most one automatic refresh per 24 h even with a stale rates file; (b) while a fetch is in flight, automatic and manual requests are both refused; (c) a manual refresh does not consume the automatic 24 h slot; (d) a failed automatic fetch still counts as an attempt; (e) a rates file with a future modification time is fresh; (f) with auto-refresh disabled there is never an automatic fetch. Manual refresh is unlimited apart from the in-flight rule, and the in-flight flag is cleared when the fetch thread ends, including on failure and on a failed spawn."
+    links:
+      decisions: ["D-047@1"]
+  - id: D-049
+    type: decision
+    version: 1
+    status: active
+    topic: 8
+    answer: "Spec NCMD-58 approved by the Owner after six grilling rounds (2026-12-05), with the File index schema change approved at grilling; implemented in NCMD-67."
+    recommendation: "Keep a lowercase ext column with an index on (ext, length(name), path) in the File index, and push the extension filter into SQL for extension-only and text-plus-extension queries."
+    statement: "Measure-first rule: the extension index was built only because the NCMD-59 bench (crates/naobi-launcher/tests/file_filter_perf.rs, release, 100k synthetic files, machine about 50% CPU busy, integration commit 3207c37) put the extension filter above the 25 ms keystroke budget: p95 48.71 ms for /pdf and 65.61 ms for report /pdf. After the ext column and index, the same bench gave p95 0.04 ms for /pdf and 17.93 ms for report /pdf. After the code review (commit 75f52ea: the extension filter became one bound parameter matched with instr, D-014, and a leading-dot name such as .gitignore has no extension, as Path::extension says) the same bench gave p95 0.04 ms for /pdf and 17.51 ms for report /pdf. The index schema version (SQLite user_version) is 3; an index at any other version is dropped and rebuilt by the startup rescan, never migrated in place."
+    links:
+      decisions: ["D-048@1"]
+  - id: D-050
+    type: decision
+    version: 1
+    status: active
+    topic: 8
+    answer: "Spec NCMD-58 approved by the Owner after six grilling rounds (2026-12-05); the baseline was taken in NCMD-59, and NCMD-68 (T7) and NCMD-70 (T12) were closed as wontfix on its numbers."
+    recommendation: "Do not trim the data-store page caches or restructure ranked items and module start-up until a naobi-perf run shows a budget breached or within 20% of its limit."
+    statement: "Measure-first baseline on 2026-12-05, integration commit ba802f6, release build with --features perf, dogfood instance and PowerToys absent. All R-006 budgets passed: hotkey_to_visible p95 38.33 ms (limit 50); keystroke_to_results p95_est 14.25 ms over 10,000 items, conservative bound 21.20 ms (limit 25); start_to_tray_ready 54.51 ms (limit 300); start_to_window_ready 310.80 ms (limit 1500); idle working set 43.75 MB (limit 50) with 15.19 MB private and 0.0% CPU; release exe 15.88 MB (limit 20); no socket in 10 minutes. Old values for comparison: keystroke p95_est 19.3 ms and p95_upper 26.3 ms (RK-15, D-037, before Phase 2), idle working set ~47.5 MB with 16.5 MB private (Phase 2 suite, CONSTRAINTS.md), release exe 10.7 MB (NCMD-1 spike). The keystroke headroom is judged on p95_est because R-006 v5 states the budget as p95_est <= 25 ms (43% headroom); the conservative bound p95_upper is recorded only (15% headroom), as D-037 records it. The /pdf extension-filter bench lives in crates/naobi-launcher/tests/file_filter_perf.rs, outside naobi-perf all, because naobi-perf reaching the File index would need new Cargo dependency edges (NCMD-59 design); run it with cargo test -p naobi-launcher --release --test file_filter_perf -- --ignored --nocapture. Idle cost of the Owner's real data: the same idle run seeded with a copy of the Owner's naobi.db (19.3 MB, plus WAL) gave 15.94 MB private and 44.32 MB working set against 15.27 MB and 43.78 MB empty, so every naobi.db connection's page cache together costs at most about 0.7 MB. Hence T7 (trim connection caches, threshold 2 MB) and T12 (keystroke and cold start, threshold 20% headroom) were not built."
+    links:
+      decisions: ["D-049@1"]

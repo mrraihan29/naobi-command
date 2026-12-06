@@ -9,7 +9,7 @@ use naobi_win32::topmost::Ops;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-fn config() -> &'static Config {
+pub(crate) fn config() -> &'static Config {
     static CONFIG: OnceLock<Config> = OnceLock::new();
     CONFIG.get_or_init(Config::default)
 }
@@ -30,6 +30,11 @@ pub fn set_config(settings: &Settings) {
     *LOOK.lock().unwrap_or_else(|e| e.into_inner()) =
         (settings.aot.border, settings.aot.border_color.clone());
     restyle();
+}
+
+#[cfg(test)]
+pub(crate) fn border_shown() -> bool {
+    LOOK.lock().unwrap_or_else(|e| e.into_inner()).0
 }
 
 /// The active Theme changed: an automatic border takes its accent (R-018 v3).

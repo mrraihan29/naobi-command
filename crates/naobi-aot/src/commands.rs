@@ -17,6 +17,10 @@ impl Config {
     pub fn set(&self, chord: String) {
         *self.0.write().unwrap_or_else(|e| e.into_inner()) = chord;
     }
+
+    pub fn chord(&self) -> String {
+        self.0.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
 }
 
 pub struct AotCommands(Config);

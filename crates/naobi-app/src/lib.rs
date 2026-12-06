@@ -166,9 +166,11 @@ impl Host for AppHost {
         {
             report("files_shown");
         }
+        // The kept snapshot is cloned before the lock; the built screen itself is moved into the post.
+        let kept = screen.clone();
         let mut s = state();
-        s.screen = Some(screen);
-        post_view(&self.ui, &s);
+        s.screen = Some(kept);
+        post_screen(&self.ui, &s, screen);
     }
 }
 
@@ -238,15 +240,27 @@ fn registry() -> modules::Modules {
     m
 }
 
+/// One connection to the data file (naobi.db), each caller its own. None when the data directory,
+/// the first-run salt seed or the file cannot be had; the failure is logged once with the caller's
+/// `label`, never content.
+pub(crate) fn open_data_db(label: &str) -> Option<Db> {
+    let opened = (|| {
+        let path = naobi_core::paths::data_dir()?.join("naobi.db");
+        std::fs::create_dir_all(path.parent()?).ok()?;
+        let seed = naobi_win32::random::random16().ok()?;
+        Db::open(&path, move || seed).ok()
+    })();
+    if opened.is_none() {
+        tracing::warn!(store = label, "naobi.db could not be opened");
+    }
+    opened
+}
+
 /// The engine with the Owner's frecency. When the store cannot be opened the history is kept in
 /// memory for this run, with a Notice.
 fn build_controller() -> (Option<Controller>, Option<Notice>) {
     let now = SystemClock.now_ms() / 1000;
-    let on_disk = naobi_core::paths::data_dir().and_then(|dir| {
-        std::fs::create_dir_all(&dir).ok()?;
-        let random = naobi_win32::random::random16().ok()?;
-        Db::open(&dir.join("naobi.db"), move || random).ok()
-    });
+    let on_disk = open_data_db("history");
     let (db, warn) = match on_disk {
         Some(db) => (db, None),
         None => match Db::open_in_memory() {
@@ -342,10 +356,15 @@ fn on_event(ev: UiEvent) {
 /// Posts the engine's snapshot with the Launcher's look and banner. Every post carries both, so the
 /// banner shows on the next show.
 fn post_view(ui: &UiHandle, s: &State) {
-    let mut screen = s
+    let screen = s
         .screen
         .clone()
         .unwrap_or_else(|| Screen::from(ViewModel::default()));
+    post_screen(ui, s, screen);
+}
+
+/// Dresses `screen` with the look, text scale, theme and banner from `s`, and posts it.
+fn post_screen(ui: &UiHandle, s: &State, mut screen: Screen) {
     screen.reduced_motion = s.look.reduced_motion;
     // `ui.text_scale` from the settings (1.0, 1.125 or 1.25).
     screen.text_scale = s.settings.as_ref().map_or(1.0, |set| set.ui.text_scale);
@@ -543,13 +562,8 @@ fn on_settings_changed(path: &Path) {
         naobi_win32::platform::reload_hotkeys(next.clone());
     }
     // Quicklinks are read live, so an edited alias works at once; an open Launcher ranks again.
-    modules::aot::set_config(&next);
-    modules::clipboard_capture::set_config(&next);
-    modules::builtin::set_quicklinks(next.quicklinks);
-    modules::builtin::set_calc_rem_base_px(next.calculator.rem_base_px);
-    modules::builtin::set_currency_config(&next.currency);
+    modules::apply_settings(&next);
     modules::builtin::set_theme_schedule(next.theme.schedule.clone());
-    modules::files::set_config(&next.files);
     if next.currency.auto_refresh && !last.currency.auto_refresh {
         modules::builtin::maybe_auto_refresh_fx();
     }
@@ -607,7 +621,6 @@ fn route(ev: AppEvent) {
         ev @ (AppEvent::ClipboardChanged(_)
         | AppEvent::Resume
         | AppEvent::DisplayChanged
-        | AppEvent::SettingsChanged
         | AppEvent::Timer(_)) => to_modules(move |c, h| {
             c.on_app_event(&ev, h);
         }),
@@ -714,10 +727,6 @@ pub fn run() -> anyhow::Result<()> {
         ));
     }
     sync_autostart(settings.general.autostart);
-    modules::builtin::set_quicklinks(settings.quicklinks.clone());
-    modules::builtin::set_calc_rem_base_px(settings.calculator.rem_base_px);
-    modules::builtin::set_currency_config(&settings.currency);
-    modules::aot::set_config(&settings);
     modules::files::start_indexer(&settings.files);
     {
         let mut s = state();
@@ -727,6 +736,9 @@ pub fn run() -> anyhow::Result<()> {
     // P1 first: hotkeys registered and tray icon shown before any UI work.
     platform::start_with(&settings, route, || std::process::exit(0))?;
     report("tray_ready");
+    // Nothing reads these configs before the window is ready (`on_ready` is after tray-ready), and the
+    // indexer sets the files config itself, so one call here covers startup.
+    modules::apply_settings(&settings);
     modules::builtin::start_fx_scheduler();
     modules::builtin::set_theme_schedule(settings.theme.schedule.clone());
     let mut jobs = Vec::new();

@@ -752,6 +752,26 @@ fn r013_text_plus_extension_finds_match_past_non_matching_text_hits() {
 
 // @R-013
 #[test]
+fn r013_leading_dot_name_has_no_extension_in_the_local_index() {
+    let tmp = TempDir::new("dotfile");
+    let root = tmp.0.join("root");
+    std::fs::create_dir_all(&root).unwrap_or_else(|e| panic!("{e}"));
+    let dotfile = root.join(".gitignore");
+    let named = root.join("notes.gitignore");
+    for f in [&dotfile, &named] {
+        std::fs::write(f, "x").unwrap_or_else(|e| panic!("{e}"));
+    }
+    let mut idx = FileIndex::open_in_memory().unwrap_or_else(|e| panic!("{e}"));
+    idx.sync_roots(&[root], &[])
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        idx.search("/gitignore", LIMIT).unwrap_or_default(),
+        vec![named.to_string_lossy().into_owned()]
+    );
+}
+
+// @R-013
+#[test]
 fn r013_old_schema_index_is_rebuilt_by_rescan_not_migrated() {
     let tmp = TempDir::new("old-schema");
     let root = tmp.0.join("root");

@@ -32,6 +32,11 @@ pub fn set_config(settings: &Settings) {
     restyle();
 }
 
+#[cfg(test)]
+pub(crate) fn border_shown() -> bool {
+    LOOK.lock().unwrap_or_else(|e| e.into_inner()).0
+}
+
 /// The active Theme changed: an automatic border takes its accent (R-018 v3).
 pub fn set_accent(accent: u32) {
     ACCENT.store(accent, Ordering::Relaxed);

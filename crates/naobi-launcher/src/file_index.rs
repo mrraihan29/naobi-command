@@ -2,8 +2,7 @@
 //! folders, kept current via incremental events. Never touches UNC/network paths and never logs
 //! file names or paths (D-020).
 use crate::providers::files::{parse_file_filter, ParsedFileFilter, LIMIT};
-use rusqlite::types::Value;
-use rusqlite::{params, params_from_iter, Connection, OpenFlags};
+use rusqlite::{params, Connection, OpenFlags};
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 
@@ -33,7 +32,7 @@ ON CONFLICT(path) DO UPDATE SET
 WHERE files.name != excluded.name OR files.gen != excluded.gen OR files.ext != excluded.ext";
 
 /// Bump on any schema change; an index at another version is dropped and rebuilt by rescan.
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 const DROP_SQL: &str = "
 DROP TRIGGER IF EXISTS files_ai;
@@ -75,10 +74,12 @@ CREATE TRIGGER IF NOT EXISTS files_au AFTER UPDATE OF path, name ON files BEGIN
 END;
 ";
 
-/// Lowercase text after the last `.` of `name` (empty when none), the `ext` column value.
+/// Lowercase `Path::extension` of `name` (empty when none, so `.gitignore` has none), the `ext`
+/// column value; agrees with `path_matches_extensions` on the Windows Search path.
 fn ext_of(name: &str) -> String {
-    name.rsplit_once('.')
-        .map_or_else(String::new, |(_, e)| e.to_lowercase())
+    Path::new(name)
+        .extension()
+        .map_or_else(String::new, |e| e.to_string_lossy().to_lowercase())
 }
 
 /// Creates the schema, first dropping an index written by another schema version (rescan refills it).
@@ -88,7 +89,7 @@ fn init_schema(conn: &Connection) -> Result<(), rusqlite::Error> {
         conn.execute_batch(DROP_SQL)?;
     }
     conn.execute_batch(SCHEMA_SQL)?;
-    conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))
+    conn.pragma_update(None, "user_version", SCHEMA_VERSION)
 }
 
 /// Incremental filesystem change applied to `FileIndex`.
@@ -355,38 +356,29 @@ impl FileIndex {
         }
 
         let search_text = filter.query.as_str();
-        let fetch_cap = cap;
 
-        // `ext IN (..)` pushes the extension filter into SQL (index on `ext`), so the fetch cap
-        // never starves the wanted extension; empty when no extension is asked for.
-        let ext_values: Vec<Value> = filter
-            .extensions
-            .iter()
-            .map(|e| Value::Text(e.to_lowercase()))
-            .collect();
-        let marks = vec!["?"; ext_values.len()].join(",");
-        let ext_clause = |col: &str| {
-            if ext_values.is_empty() {
-                String::new()
-            } else {
-                format!(" AND {col}ext IN ({marks})")
-            }
+        // The extension filter runs in SQL, so the fetch cap never starves the wanted extension.
+        // One bound parameter ",pdf,doc," (empty when no extension is asked for) keeps the SQL static.
+        let ext_list = if filter.extensions.is_empty() {
+            String::new()
+        } else {
+            let joined: Vec<String> = filter.extensions.iter().map(|e| e.to_lowercase()).collect();
+            [",", &joined.join(","), ","].concat()
         };
 
         if let Some(fts_query) = fts_prefix_query(search_text) {
-            let mut stmt = self.conn.prepare_cached(&format!(
+            let mut stmt = self.conn.prepare_cached(
                 "SELECT f.path
                  FROM files_fts
                  JOIN files f ON f.id = files_fts.rowid
-                 WHERE files_fts MATCH ?{}
+                 WHERE files_fts MATCH ?1
+                   AND (?2 = '' OR instr(?2, ',' || f.ext || ',') > 0)
                  ORDER BY bm25(files_fts), length(f.name), f.path
-                 LIMIT ?",
-                ext_clause("f.")
-            ))?;
-            let mut args = vec![Value::Text(fts_query)];
-            args.extend(ext_values.iter().cloned());
-            args.push(Value::Integer(fetch_cap as i64));
-            let rows = stmt.query_map(params_from_iter(args), |r| r.get::<_, String>(0))?;
+                 LIMIT ?3",
+            )?;
+            let rows = stmt.query_map(params![fts_query, ext_list, cap as i64], |r| {
+                r.get::<_, String>(0)
+            })?;
             for row in rows {
                 let path = row?;
                 if seen.insert(path.clone()) {
@@ -406,17 +398,15 @@ impl FileIndex {
                 .collect();
             if let Some(anchor) = words.iter().max_by_key(|w| w.len()) {
                 let pattern = format!("%{}%", like_escape(anchor));
-                let mut stmt = self.conn.prepare_cached(&format!(
+                let mut stmt = self.conn.prepare_cached(
                     "SELECT path, name
                      FROM files
-                     WHERE name LIKE ? ESCAPE '\\'{}
+                     WHERE name LIKE ?1 ESCAPE '\\'
+                       AND (?2 = '' OR instr(?2, ',' || ext || ',') > 0)
                      ORDER BY length(name), path
                      LIMIT 500",
-                    ext_clause("")
-                ))?;
-                let mut args = vec![Value::Text(pattern)];
-                args.extend(ext_values.iter().cloned());
-                let rows = stmt.query_map(params_from_iter(args), |r| {
+                )?;
+                let rows = stmt.query_map(params![pattern, ext_list], |r| {
                     Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
                 })?;
                 for row in rows {

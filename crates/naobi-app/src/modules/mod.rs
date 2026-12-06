@@ -233,6 +233,7 @@ mod tests {
             s.hotkeys[naobi_aot::commands::HOTKEY].to_string()
         );
         assert!(!aot::config().chord().is_empty());
+        assert!(!aot::border_shown());
         let shared = clipboard_capture::shared().expect("history");
         let ignored = shared.lock().expect("lock").ignored().to_vec();
         assert_eq!(ignored, vec!["secret.exe".to_string()]);

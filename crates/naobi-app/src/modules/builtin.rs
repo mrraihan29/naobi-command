@@ -322,6 +322,12 @@ impl SystemOps for AppOps {
                 .map(|()| None)
                 .map_err(|_| "Windows could not open Settings.".to_owned())
         };
+        if let Some(level) = command.volume_level() {
+            return done(system_commands::set_volume(level));
+        }
+        if let Some(uri) = command.settings_uri() {
+            return open_settings(uri);
+        }
         match command {
             SystemCommand::Lock => done(system_commands::lock()),
             SystemCommand::Sleep => done(system_commands::suspend(false)),
@@ -345,25 +351,11 @@ impl SystemOps for AppOps {
             SystemCommand::EmptyRecycleBin => done(system_commands::empty_recycle_bin()),
             SystemCommand::ToggleDarkMode => done(system_commands::toggle_dark_mode()),
             SystemCommand::ToggleMute => done(system_commands::toggle_mute()),
-            SystemCommand::Volume0
-            | SystemCommand::Volume25
-            | SystemCommand::Volume50
-            | SystemCommand::Volume75
-            | SystemCommand::Volume100 => command
-                .volume_level()
-                .map_or(Ok(None), |level| done(system_commands::set_volume(level))),
             SystemCommand::CopyLocalIp => match system_commands::local_ip() {
                 Ok(Some(ip)) => Ok(Some(ip)),
                 Ok(None) => Err("No active local IP address found.".to_owned()),
                 Err(e) => Err(windows_failed(command, &e)),
             },
-            SystemCommand::OpenWindowsSettings
-            | SystemCommand::OpenNightLightSettings
-            | SystemCommand::OpenSoundSettings
-            | SystemCommand::OpenWifiSettings
-            | SystemCommand::OpenBluetoothSettings => {
-                command.settings_uri().map_or(Ok(None), open_settings)
-            }
             SystemCommand::OpenSettingsFile => platform::open_settings()
                 .then_some(None)
                 .ok_or_else(|| "Windows could not open the settings file.".to_owned()),
@@ -374,6 +366,18 @@ impl SystemOps for AppOps {
             SystemCommand::Quit => platform::quit()
                 .then_some(None)
                 .ok_or_else(|| "The app could not quit.".to_owned()),
+            // Returned above through volume_level / settings_uri; listed so the match stays
+            // exhaustive and a new SystemCommand must be handled here.
+            SystemCommand::Volume0
+            | SystemCommand::Volume25
+            | SystemCommand::Volume50
+            | SystemCommand::Volume75
+            | SystemCommand::Volume100
+            | SystemCommand::OpenWindowsSettings
+            | SystemCommand::OpenNightLightSettings
+            | SystemCommand::OpenSoundSettings
+            | SystemCommand::OpenWifiSettings
+            | SystemCommand::OpenBluetoothSettings => Ok(None),
         }
     }
 }

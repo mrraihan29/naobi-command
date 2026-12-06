@@ -366,8 +366,18 @@ impl SystemOps for AppOps {
             SystemCommand::Quit => platform::quit()
                 .then_some(None)
                 .ok_or_else(|| "The app could not quit.".to_owned()),
-            // The volume presets and Settings shortcuts returned above.
-            _ => Ok(None),
+            // Returned above through volume_level / settings_uri; listed so the match stays
+            // exhaustive and a new SystemCommand must be handled here.
+            SystemCommand::Volume0
+            | SystemCommand::Volume25
+            | SystemCommand::Volume50
+            | SystemCommand::Volume75
+            | SystemCommand::Volume100
+            | SystemCommand::OpenWindowsSettings
+            | SystemCommand::OpenNightLightSettings
+            | SystemCommand::OpenSoundSettings
+            | SystemCommand::OpenWifiSettings
+            | SystemCommand::OpenBluetoothSettings => Ok(None),
         }
     }
 }
